@@ -17,7 +17,7 @@ test("parses one selected AppX package without guessing a version path", () => {
     InstallLocation: "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.721.4979.0_x64__2p2nqsd0c76g0",
     Version: "26.721.4979.0",
     Applications: [
-      { Executable: "app/ChatGPT.exe", EntryPoint: "Windows.FullTrustApplication" },
+      { Id: "App", Executable: "app/ChatGPT.exe", EntryPoint: "Windows.FullTrustApplication" },
     ],
   })), {
     installLocation: "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.721.4979.0_x64__2p2nqsd0c76g0",
@@ -26,7 +26,7 @@ test("parses one selected AppX package without guessing a version path", () => {
   });
 });
 
-test("discovers the unique FullTrust manifest executable instead of guessing Codex.exe", async () => {
+test("selects App even when Skydive appears first and shares its executable", async () => {
   let invocation;
   const checkedPaths = [];
   const installation = await discoverCodexInstallation({
@@ -36,7 +36,8 @@ test("discovers the unique FullTrust manifest executable instead of guessing Cod
         InstallLocation: "C:\\Apps\\Codex",
         Version: "26.1.0.0",
         Applications: [
-          { Executable: "app/ChatGPT.exe", EntryPoint: "Windows.FullTrustApplication" },
+          { Id: "Skydive", Executable: "app/ChatGPT.exe", EntryPoint: "Windows.FullTrustApplication" },
+          { Id: "App", Executable: "app/ChatGPT.exe", EntryPoint: "Windows.FullTrustApplication" },
         ],
       });
     },
@@ -186,7 +187,7 @@ test("rejects malformed AppX discovery records and executable paths", async () =
   const validBase = {
     InstallLocation: "C:\\Apps\\Codex",
     Version: "26.1.0.0",
-    Applications: [{ Executable: "app/ChatGPT.exe", EntryPoint: "Windows.FullTrustApplication" }],
+    Applications: [{ Id: "App", Executable: "app/ChatGPT.exe", EntryPoint: "Windows.FullTrustApplication" }],
   };
   await assert.rejects(discoverCodexInstallation({ execFile: async () => JSON.stringify(validBase), stat: async () => { throw new Error("missing"); } }), /可执行文件/);
   await assert.rejects(discoverCodexInstallation({ execFile: async () => JSON.stringify(validBase), stat: async () => ({ isFile: () => false }) }), /可执行文件/);
@@ -199,19 +200,20 @@ test("rejects unsafe, missing, non-FullTrust, and ambiguous manifest executables
     Applications,
   });
   const invalidApplications = [
+    [{ Id: "Skydive", Executable: "app/ChatGPT.exe", EntryPoint: "Windows.FullTrustApplication" }],
     [],
-    [{ EntryPoint: "Windows.FullTrustApplication" }],
-    [{ Executable: "", EntryPoint: "Windows.FullTrustApplication" }],
-    [{ Executable: "C:\\evil.exe", EntryPoint: "Windows.FullTrustApplication" }],
-    [{ Executable: "\\\\server\\share\\evil.exe", EntryPoint: "Windows.FullTrustApplication" }],
-    [{ Executable: "..\\evil.exe", EntryPoint: "Windows.FullTrustApplication" }],
-    [{ Executable: "app\\..\\..\\evil.exe", EntryPoint: "Windows.FullTrustApplication" }],
-    [{ Executable: ".\\app\\ChatGPT.exe", EntryPoint: "Windows.FullTrustApplication" }],
-    [{ Executable: "app\\ChatGPT.exe\u0000", EntryPoint: "Windows.FullTrustApplication" }],
-    [{ Executable: "app\\ChatGPT.exe", EntryPoint: "OpenAI.OtherApplication" }],
+    [{ Id: "App", EntryPoint: "Windows.FullTrustApplication" }],
+    [{ Id: "App", Executable: "", EntryPoint: "Windows.FullTrustApplication" }],
+    [{ Id: "App", Executable: "C:\\evil.exe", EntryPoint: "Windows.FullTrustApplication" }],
+    [{ Id: "App", Executable: "\\\\server\\share\\evil.exe", EntryPoint: "Windows.FullTrustApplication" }],
+    [{ Id: "App", Executable: "..\\evil.exe", EntryPoint: "Windows.FullTrustApplication" }],
+    [{ Id: "App", Executable: "app\\..\\..\\evil.exe", EntryPoint: "Windows.FullTrustApplication" }],
+    [{ Id: "App", Executable: ".\\app\\ChatGPT.exe", EntryPoint: "Windows.FullTrustApplication" }],
+    [{ Id: "App", Executable: "app\\ChatGPT.exe\u0000", EntryPoint: "Windows.FullTrustApplication" }],
+    [{ Id: "App", Executable: "app\\ChatGPT.exe", EntryPoint: "OpenAI.OtherApplication" }],
     [
-      { Executable: "app\\ChatGPT.exe", EntryPoint: "Windows.FullTrustApplication" },
-      { Executable: "app\\Other.exe", EntryPoint: "Windows.FullTrustApplication" },
+      { Id: "App", Executable: "app\\ChatGPT.exe", EntryPoint: "Windows.FullTrustApplication" },
+      { Id: "App", Executable: "app\\Other.exe", EntryPoint: "Windows.FullTrustApplication" },
     ],
   ];
   for (const applications of invalidApplications) {

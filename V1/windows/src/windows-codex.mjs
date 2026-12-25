@@ -10,7 +10,7 @@ const APPX_COMMAND = [
   "$package = Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1",
   "if ($null -eq $package) { $null | ConvertTo-Json -Compress; return }",
   "$manifest = Get-AppxPackageManifest -Package $package",
-  "$applications = @($manifest.Package.Applications.Application | Where-Object { $appListEntry = [string]$_.VisualElements.AppListEntry; [string]::IsNullOrWhiteSpace($appListEntry) -or $appListEntry -ine 'none' } | ForEach-Object { [pscustomobject]@{ Executable = [string]$_.Executable; EntryPoint = [string]$_.EntryPoint } })",
+  "$applications = @($manifest.Package.Applications.Application | Where-Object { $appListEntry = [string]$_.VisualElements.AppListEntry; [string]::IsNullOrWhiteSpace($appListEntry) -or $appListEntry -ine 'none' } | ForEach-Object { [pscustomobject]@{ Id = [string]$_.Id; Executable = [string]$_.Executable; EntryPoint = [string]$_.EntryPoint } })",
   "[pscustomobject]@{ InstallLocation = $package.InstallLocation; Version = $package.Version.ToString(); Applications = $applications } | ConvertTo-Json -Compress -Depth 4",
 ].join("; ");
 const PROCESS_COMMAND = "$processes = @(Get-Process -ErrorAction Stop | Where-Object { $_.ProcessName -eq 'ChatGPT' } | ForEach-Object { [pscustomobject]@{ ProcessId = [int]$_.Id; ExecutablePath = [string]$_.Path } }); ConvertTo-Json -InputObject $processes -Compress";
@@ -31,7 +31,7 @@ export function parseAppxDiscoveryOutput(text) {
     : parsed?.Applications && typeof parsed.Applications === "object"
       ? [parsed.Applications]
       : [];
-  const fullTrustApplications = applications.filter((application) => application?.EntryPoint === "Windows.FullTrustApplication");
+  const fullTrustApplications = applications.filter((application) => application?.Id === "App" && application.EntryPoint === "Windows.FullTrustApplication");
   if (fullTrustApplications.length !== 1) throw new Error("未找到有效的 Codex AppX 安装信息");
   const manifestExecutable = fullTrustApplications[0]?.Executable;
   if (
