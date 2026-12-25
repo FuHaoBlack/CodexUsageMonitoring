@@ -12,6 +12,25 @@ import {
   isCdpEndpointAlive,
 } from "../src/windows-codex.mjs";
 
+test("bundled launcher identifies the desktop and existing process without PowerShell", async () => {
+  const execFile = () => assert.fail("bundled startup must not invoke PowerShell");
+  const packageJson = JSON.stringify({
+    InstallLocation: "C:\\Program Files\\WindowsApps\\OpenAI.Codex_1",
+    Version: "1.0.0.0",
+    Applications: [{ Id: "App", Executable: "app/ChatGPT.exe", EntryPoint: "Windows.FullTrustApplication" }]
+  });
+  const { exePath } = await discoverCodexInstallation({
+    packageJson, execFile, stat: async () => ({ isFile: () => true })
+  });
+  const processesJson = JSON.stringify([
+    { ProcessId: 31, ExecutablePath: exePath },
+    { ProcessId: 32, ExecutablePath: "C:\\Other\\ChatGPT.exe" }
+  ]);
+  assert.deepEqual(await findRunningCodexMainProcesses(exePath, { processesJson, execFile }),
+    [{ pid: 31, executablePath: exePath }]);
+  assert.deepEqual(await findRunningCodexMainProcesses(exePath, { processesJson: "[]", execFile }), []);
+});
+
 test("parses one selected AppX package without guessing a version path", () => {
   assert.deepEqual(parseAppxDiscoveryOutput(JSON.stringify({
     InstallLocation: "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.721.4979.0_x64__2p2nqsd0c76g0",

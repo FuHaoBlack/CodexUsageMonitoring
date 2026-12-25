@@ -476,11 +476,17 @@ async function runCli() {
   const injectSource = "((monitorPanel) => {" + toolbar + "})(" + monitorPanel + ");";
   const logDir = path.join(process.env.LOCALAPPDATA || process.cwd(), "CodexUsageToolbarV2", "logs");
   const onReady = process.argv.includes("--notify-ready") ? () => process.stdout.write("READY\n") : undefined;
+  const bundled = process.argv.includes("--bundled");
+  const packageJson = bundled ? process.env.CODEX_MONITOR_PACKAGE : undefined;
+  const processesJson = bundled ? process.env.CODEX_MONITOR_PROCESSES : undefined;
+  delete process.env.CODEX_MONITOR_PACKAGE;
+  delete process.env.CODEX_MONITOR_PROCESSES;
+  if (bundled && (!packageJson || !processesJson)) throw new Error("缺少启动器提供的 Codex 安装或进程信息");
   return runLauncher({ injectSource, logDir, metrics: createMetrics(), onReady }, {
     nodeMajor: nodeMajorOf(process.versions.node),
     createLogger,
-    discoverCodexInstallation,
-    findRunningCodexMainProcesses,
+    discoverCodexInstallation: () => discoverCodexInstallation({ packageJson }),
+    findRunningCodexMainProcesses: exePath => findRunningCodexMainProcesses(exePath, { processesJson }),
     reserveLoopbackPort,
     launchCodex,
     waitForCdpTarget,

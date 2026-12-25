@@ -4,7 +4,9 @@
 
 连接成功后启动器退出，后台监控随 Codex 主进程和本地调试端口关闭而退出。最小化到托盘仍继续运行。
 
-EXE 可单独复制，依赖已安装的 Node.js 24 以上、PowerShell 7 以及 Microsoft Store 版 Codex。内置的插件代码释放到当前用户的 %LOCALAPPDATA%\CodexUsageToolbarV2\launcher，启动日志在同级 logs 目录。修改源码后在 Windows 下执行 `pwsh -NoProfile -File .\scripts\build-launcher.ps1` 重新生成 EXE。以下两个脚本入口仍可使用，均需 Node.js 24 以上。无需覆盖 V1。
+在已安装 Microsoft Store 版 Codex 的 Windows x64 电脑上，只需下载 [Codex用量监控.exe](Codex用量监控.exe)。启动器使用 Windows 自带的 .NET Framework 和应用包接口，内置 Node.js 24.15.0，无需安装 Node.js 或 PowerShell。首次运行将运行时解压到 `%LOCALAPPDATA%\CodexUsageToolbarV2\runtime`，占用约 88 MiB，后续启动直接复用。插件代码和 Node.js 许可证在同级 `launcher` 的版本目录中，日志位于 `logs`。
+
+仅重新构建 EXE 时需在 Windows 上使用 PowerShell 7 执行 `pwsh -NoProfile -File .\scripts\build-launcher.ps1`。构建脚本首次下载并校验 Node.js 官方 Windows x64 发行包。以下两个脚本入口仍需单独安装 Node.js 24 以上。无需覆盖 V1。
 
 - **浏览器启动.cmd** 在 Codex 已运行时自动隐藏命令行窗口，桌面主进程退出后停止监控服务。最小化到托盘不会停止服务。未检测到 Codex 时保留命令行窗口，关闭窗口可停止独立运行的服务。页面只在随机本机端口提供，请勿分享地址。旧版浏览器进程需要重新启动才能使用新代码。
 - **原生顶部工具栏启动.cmd** 需要 PowerShell 7。先完全退出 Codex，再双击。沿用 V1 的本地调试连接和菜单注入，点击顶部文字展开面板。未提供 300 分钟额度时隐藏 5h。可选安装脚本 scripts/install.ps1 另建 V2 快捷方式。

@@ -51,8 +51,8 @@ export function parseAppxDiscoveryOutput(text) {
   return { installLocation, version, executable: path.win32.normalize(executable) };
 }
 
-export async function discoverCodexInstallation({ execFile = execFileDefault, stat = statFile } = {}) {
-  const output = await execFile(POWERSHELL, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", APPX_COMMAND], { windowsHide: true });
+export async function discoverCodexInstallation({ execFile = execFileDefault, stat = statFile, packageJson } = {}) {
+  const output = packageJson ?? await execFile(POWERSHELL, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", APPX_COMMAND], { windowsHide: true });
   const { installLocation, version, executable } = parseAppxDiscoveryOutput(stdoutOf(output));
   const installRoot = path.win32.resolve(installLocation);
   const exePath = path.win32.resolve(installRoot, executable);
@@ -69,10 +69,10 @@ function normalizedAbsoluteWindowsPath(value) {
   return path.win32.normalize(value).toLocaleLowerCase("en-US");
 }
 
-export async function findRunningCodexMainProcesses(expectedExePath, { execFile = execFileDefault } = {}) {
+export async function findRunningCodexMainProcesses(expectedExePath, { execFile = execFileDefault, processesJson } = {}) {
   const expectedIdentity = normalizedAbsoluteWindowsPath(expectedExePath);
   if (!expectedIdentity) throw new Error("Codex 主进程路径无效");
-  const output = await execFile(POWERSHELL, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", PROCESS_COMMAND], { windowsHide: true });
+  const output = processesJson ?? await execFile(POWERSHELL, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", PROCESS_COMMAND], { windowsHide: true });
   const text = String(stdoutOf(output) ?? "").trim();
   if (!text) return [];
   let rows;

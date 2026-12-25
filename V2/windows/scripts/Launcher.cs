@@ -1,15 +1,21 @@
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using System.Xml.Linq;
 
 internal static class Launcher
 {
     private const string Caption = "Codex 用量监控";
+    private const string PackageFamily = "OpenAI.Codex_2p2nqsd0c76g0";
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int GetPackageFamilyName(IntPtr process, ref uint length, StringBuilder name);
@@ -42,7 +48,7 @@ internal static class Launcher
                     var family = new StringBuilder(128);
                     uint length = (uint)family.Capacity;
                     if (GetPackageFamilyName(candidate.Handle, ref length, family) == 0 &&
-                        family.ToString() == "OpenAI.Codex_2p2nqsd0c76g0")
+                        family.ToString() == PackageFamily)
                         return candidate;
                 }
             }
@@ -94,7 +100,57 @@ internal static class Launcher
         return true;
     }
 
-    // Each build has its own resources so an update cannot overwrite a running helper.
+    // Load the Windows Runtime projection supplied by Windows, without an SDK dependency.
+    private static string DiscoverPackage()
+    {
+        Type managerType = Type.GetType("Windows.Management.Deployment.PackageManager, Windows.Management.Deployment, ContentType=WindowsRuntime", true);
+        object manager = Activator.CreateInstance(managerType);
+        MethodInfo find = managerType.GetMethod("FindPackagesForUser", new[] { typeof(string), typeof(string) });
+        Version newest = null;
+        object installation = null;
+        foreach (object package in (IEnumerable)find.Invoke(manager, new object[] { "", PackageFamily }))
+        {
+            object location = package.GetType().GetProperty("InstalledLocation").GetValue(package, null);
+            string folder = (string)location.GetType().GetProperty("Path").GetValue(location, null);
+            XElement manifest = XElement.Load(Path.Combine(folder, "AppxManifest.xml"));
+            XNamespace ns = manifest.Name.Namespace;
+            XElement applications = manifest.Element(ns + "Applications");
+            if (applications == null) continue;
+            Version version = Version.Parse((string)manifest.Element(ns + "Identity").Attribute("Version"));
+            if (newest != null && version <= newest) continue;
+            var entries = new List<object>();
+            foreach (XElement app in applications.Elements(ns + "Application"))
+            {
+                if ((string)app.Attribute("Id") != "App") continue;
+                entries.Add(new { Id = "App", Executable = (string)app.Attribute("Executable"),
+                    EntryPoint = (string)app.Attribute("EntryPoint") });
+            }
+            if (entries.Count == 0) continue;
+            newest = version;
+            installation = new { InstallLocation = folder, Version = version.ToString(), Applications = entries };
+        }
+        if (installation == null) throw new InvalidOperationException("未找到 Microsoft Store 版 Codex，请先安装或修复 Codex。");
+        return new JavaScriptSerializer().Serialize(installation);
+    }
+
+    private static string RunningProcesses()
+    {
+        int sessionId;
+        using (Process current = Process.GetCurrentProcess()) sessionId = current.SessionId;
+        var rows = new List<object>();
+        foreach (Process candidate in Process.GetProcessesByName("ChatGPT"))
+        using (candidate)
+        {
+            try
+            {
+                if (candidate.SessionId == sessionId)
+                    rows.Add(new { ProcessId = candidate.Id, ExecutablePath = candidate.MainModule.FileName });
+            }
+            catch (InvalidOperationException) { /* The process exited during enumeration. */ }
+        }
+        return new JavaScriptSerializer().Serialize(rows);
+    }
+
     private static string PrepareModules(string root)
     {
         Assembly assembly = Assembly.GetExecutingAssembly();
@@ -102,6 +158,7 @@ internal static class Launcher
         Directory.CreateDirectory(folder);
         foreach (string file in assembly.GetManifestResourceNames())
         {
+            if (file.EndsWith(".gz", StringComparison.Ordinal)) continue;
             using (Stream input = assembly.GetManifestResourceStream(file))
             using (FileStream output = File.Create(Path.Combine(folder, file)))
                 input.CopyTo(output);
@@ -109,17 +166,23 @@ internal static class Launcher
         return folder;
     }
 
-    private static string FindNode()
+    private static string PrepareRuntime(string root)
     {
-        foreach (string folder in Environment.GetEnvironmentVariable("PATH").Split(';'))
+        Assembly assembly = Assembly.GetExecutingAssembly();
+        string resource = Array.Find(assembly.GetManifestResourceNames(), name => name.EndsWith(".exe.gz", StringComparison.Ordinal));
+        string folder = Path.Combine(root, "runtime", resource.Substring(0, resource.Length - ".exe.gz".Length));
+        string path = Path.Combine(folder, "node.exe");
+        if (File.Exists(path)) return path;
+        Directory.CreateDirectory(folder);
+        string temporary = path + ".tmp";
+        using (Stream source = assembly.GetManifestResourceStream(resource))
+        using (var unpack = new GZipStream(source, CompressionMode.Decompress))
+        using (FileStream output = File.Create(temporary))
         {
-            string directory = folder.Trim().Trim('"');
-            if (!Path.IsPathRooted(directory)) continue;
-            string candidate = Path.Combine(directory, "node.exe");
-            if (File.Exists(candidate) && FileVersionInfo.GetVersionInfo(candidate).FileMajorPart >= 24)
-                return candidate;
+            unpack.CopyTo(output);
         }
-        throw new InvalidOperationException("未找到 Node.js 24 或更高版本。请安装后重新启动。");
+        File.Move(temporary, path);
+        return path;
     }
 
     [STAThread]
@@ -132,17 +195,19 @@ internal static class Launcher
             try
             {
                 string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexUsageToolbarV2");
-                string node = FindNode();
-                var command = new ProcessStartInfo(node, "launcher.mjs --notify-ready") {
-                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true
+                string package = DiscoverPackage();
+                var command = new ProcessStartInfo(PrepareRuntime(root), "launcher.mjs --notify-ready --bundled") {
+                    WorkingDirectory = PrepareModules(root), UseShellExecute = false,
+                    CreateNoWindow = true, RedirectStandardOutput = true
                 };
+                command.EnvironmentVariables["CODEX_MONITOR_PACKAGE"] = package;
                 while (true)
                 {
                     using (Process desktop = FindDesktop())
                     {
                         if (desktop != null && !ConfirmRestart(desktop)) return 0;
                     }
-                    if (command.WorkingDirectory.Length == 0) command.WorkingDirectory = PrepareModules(root);
+                    command.EnvironmentVariables["CODEX_MONITOR_PROCESSES"] = RunningProcesses();
                     DateTime started = DateTime.UtcNow;
                     using (Process helper = Process.Start(command))
                     {
