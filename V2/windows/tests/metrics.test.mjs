@@ -1,6 +1,45 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { recordEvent } from "../src/metrics.mjs";
+import { createMetrics, recordEvent } from "../src/metrics.mjs";
+import { DatabaseSync } from "node:sqlite";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+test("collapsed toolbar samples only the indexed active rollout and reads new messages incrementally", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "toolbar-sample-"));
+  const directory = path.join(home, "sessions");
+  const id = "00000000-0000-0000-0000-000000000001";
+  const file = path.join(directory, "rollout-" + id + ".jsonl");
+  const message = tokens => JSON.stringify({
+    type: "event_msg", timestamp: "2026-12-25T00:00:00Z",
+    payload: { type: "item_completed", item: { type: "AgentMessage" },
+      started_at_ms: 0, completed_at_ms: 1000, content_token_count: tokens }
+  }) + "\n";
+  const metrics = createMetrics(directory);
+  try {
+    await mkdir(directory);
+    await writeFile(file, message(42));
+    await writeFile(path.join(directory, "rollout-unrelated.jsonl"), "invalid JSON\n");
+    const database = new DatabaseSync(path.join(home, "state_5.sqlite"));
+    try {
+      database.exec("CREATE TABLE threads(id, archived, rollout_path)");
+      database.prepare("INSERT INTO threads VALUES(?,0,?)").run(id, path.toNamespacedPath(file));
+    } finally { database.close(); }
+    const sample = () => metrics.refresh({ activeId: id, sampleOnly: true });
+    const first = await sample();
+    assert.equal(first.failures, 0);
+    assert.equal(first.sessions[0].sample.speed, 42);
+    assert.equal(first.sessions[0].calls, undefined);
+    await appendFile(file, message(57));
+    assert.equal((await sample()).sessions[0].sample.speed, 57);
+    const expanded = await metrics.refresh();
+    assert.equal(expanded.sessions.find(entry => entry.id === id).tokens, 99);
+  } finally {
+    metrics.close();
+    await rm(home, { recursive: true, force: true });
+  }
+});
 
 test("uses completed message tokens and duration, excluding tool time and invalid samples", () => {
   const state = { tokens: 0, duration: 0 };

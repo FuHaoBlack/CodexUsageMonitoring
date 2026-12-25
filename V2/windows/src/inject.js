@@ -303,7 +303,7 @@
 
   api = {
     view() {
-      return { id: threadId(), opened: Boolean(panel?.matches(":popover-open")),
+      return { id: threadId(), speed, opened: Boolean(panel?.matches(":popover-open")),
         version: report?.version || 0, archive, compressed, contextId: pendingContext?.id };
     },
     metrics(payload) {

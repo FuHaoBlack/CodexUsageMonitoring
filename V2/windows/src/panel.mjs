@@ -77,6 +77,11 @@ export function monitorPanel(host, standalone = false, refresh, getContext, pref
   .blue{color:var(--accent)}.badge{padding:2px 6px;border-radius:7px;background:light-dark(#d9f4e7,#0e291d);color:light-dark(#087448,#24c580);font-size:.95em;font-weight:600}
   .trend{position:relative;margin:14px 0 9px}.trend svg{height:194px;display:block;background:none}.trend output{position:absolute;right:0;top:0;background:light-dark(#e4edfc,#192337);padding:3px 8px;border-radius:8px;pointer-events:none;font-weight:600;font-size:.9em}
   .axis{display:flex;justify-content:space-between;color:light-dark(#626676,#9696a1);font-size:.88em}
+  .trend{margin:0 4px 7px 48px}
+  .trend .scale{position:absolute;right:calc(100% + 9px);white-space:nowrap;transform:translateY(-50%);color:var(--sub);font-size:11px}
+  .trend + .axis{margin-left:48px}
+  .trend output{background:var(--soft);color:var(--accent);white-space:nowrap}
+  .trend svg{overflow:visible}
   .rank{margin-top:13px}.rank .row{gap:9px;margin:0}.rank .bar{height:6px;margin:7px 0}.rank b:first-child{flex:1;min-width:90px}
   .legendInline{display:flex;flex-wrap:wrap;gap:5px 12px;font-size:.94em;color:light-dark(#525660,#b8b8c2)}.legendInline strong{display:inline;font-size:1em;color:inherit}.legendInline span:last-child{margin-left:auto}
   .radar{display:grid;grid-template-columns:minmax(88px,30%) 1fr 44px;gap:8px;align-items:center;margin-top:10px}
@@ -131,6 +136,7 @@ export function monitorPanel(host, standalone = false, refresh, getContext, pref
   let data = { sessions: [] };
   const scan = shadow.querySelector(".scan");
   let tab = 0;
+  let renderedStats;
   let days = 0;
   let rank = "model";
   let selection = "";
@@ -326,7 +332,12 @@ export function monitorPanel(host, standalone = false, refresh, getContext, pref
       ${ready ? `<div class="legend">${labels.map((label,index)=>`<span><i class="dot" style="background:${palette[index]}"></i>${label}<b title="${number(estimates[index])}">${weights[index] ? "≈"+format(estimates[index]) : "—"}</b></span>`).join("")}</div>
       <small>最近调用总量 · 分项按可见内容字节占比估算，未识别项显示 —。仅当前会话独立窗口。</small>` : `<small>${getContext && session.context && !context ? "正在分析来源…" : "暂无可核实的分项"}</small>`}</section>`;
   }
+  function statsKey() {
+    return [data.version, selection || data.active, Math.floor(Date.now() / 60000),
+      data.scanned, data.total, data.scanning, data.failures, data.archive, data.compressed].join("|");
+  }
   function render() {
+    if (tab === 1) renderedStats = statsKey();
     const families = tree();
     const visible = visibleTasks(families);
     const family = visible.find(group => group.entries.some(entry => entry.id === (selection || data.active)));
@@ -524,7 +535,13 @@ export function monitorPanel(host, standalone = false, refresh, getContext, pref
       };
       const width = 600;
       const step = width / Math.max(1,bins.length-1);
-      const height = value => 166-131*value/(peak||1);
+      const magnitude = 10 ** Math.floor(Math.log10(peak || 1));
+      const ceiling = Math.ceil((peak || 1) / magnitude) * magnitude;
+      const height = value => 166-128*value/ceiling;
+      const tickLabel = new Intl.NumberFormat("en-US", { notation:"compact", maximumFractionDigits:1 });
+      const ticks = [1, .75, .5, .25, 0].map(fraction => ({
+        y: height(ceiling * fraction), label: tickLabel.format(ceiling * fraction)
+      }));
       let path = "M0 "+height(bins[0]);
       for (let index=1;index<bins.length;index++) {
         const middle = (index-0.5)*step;
@@ -532,14 +549,16 @@ export function monitorPanel(host, standalone = false, refresh, getContext, pref
       }
       if (bins.length===1) path += " H600";
       const peakLabel = "峰值 "+label(peakIndex)+" · "+format(peak);
-      const trend = `<section><div class="row"><b>用量趋势　${period}</b><small>按${hourly?"小时":"天"}（${bins.length} 点）· 悬停查看</small></div>
-        <div class="trend"><svg viewBox="0 0 600 170" preserveAspectRatio="none" role="img" aria-label="${peakLabel}">
+      const trend = rows.length ? `<section><div class="row"><b>用量趋势　${period}</b><small>每${hourly?"小时":"天"} Token · 悬停查看</small></div>
+        <div class="trend">${ticks.map(tick=>`<span class="scale" style="top:${100*tick.y/170}%">${tick.label}</span>`).join("")}
+        <svg viewBox="0 0 600 170" preserveAspectRatio="none" role="img" aria-label="${peakLabel}">
         <defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="var(--accent)" stop-opacity=".32"/><stop offset="1" stop-color="var(--accent)" stop-opacity=".02"/></linearGradient></defs>
-        ${[34,78,122,166].map(y=>`<path d="M0 ${y}H600" stroke="light-dark(#d7dae2,#2a2a30)" stroke-dasharray="3 4"/>`).join("")}
+        ${ticks.map(({y})=>`<path d="M0 ${y}H600" stroke="light-dark(#d7dae2,#35353c)" stroke-dasharray="3 4"/>`).join("")}
         <path d="${path} V166 H0 Z" fill="url(#fade)"/><path d="${path}" fill="none" stroke="var(--accent)" stroke-width="2.5"/>
-        <circle cx="${peakIndex*step}" cy="${height(peak)}" r="4" fill="var(--accent)"/>
+        <circle cx="${peakIndex*step}" cy="${height(peak)}" r="4" fill="var(--accent)" stroke="light-dark(white,#141418)" stroke-width="2"/>
         <line y1="20" y2="166" visibility="hidden" stroke="#9494aa" stroke-dasharray="3 3"/></svg><output>${peakLabel}</output></div>
-        <div class="axis">${Array.from({length:Math.min(6,bins.length)},(_,index)=>`<span>${label(Math.round(index*(bins.length-1)/Math.max(1,Math.min(5,bins.length-1))))}</span>`).join("")}</div></section>`;
+        <div class="axis">${Array.from({length:Math.min(6,bins.length)},(_,index)=>`<span>${label(Math.round(index*(bins.length-1)/Math.max(1,Math.min(5,bins.length-1))))}</span>`).join("")}</div></section>`
+        : '<section><b>用量趋势</b><div class="empty">所选周期暂无调用</div></section>';
       const timings = tasks.flatMap(entry => entry.timings).filter(item => item.time >= start && item.time <= end);
       const radar = Object.entries(Object.groupBy(timings, item => item.model || "未知")).map(([model, samples]) => {
         const hours = Object.groupBy(samples, item => new Date(item.time).getHours());
@@ -611,15 +630,24 @@ export function monitorPanel(host, standalone = false, refresh, getContext, pref
       const chart = article.querySelector(".trend");
       if (chart) {
         const cursor = chart.querySelector("line");
+        const marker = chart.querySelector("circle");
+        let hoveredIndex;
         chart.onpointermove = event => {
           const rect = chart.getBoundingClientRect();
           const index = Math.max(0,Math.min(bins.length-1,Math.round((event.clientX-rect.left)/rect.width*(bins.length-1))));
+          if (index === hoveredIndex) return;
+          hoveredIndex = index;
+          marker.setAttribute("cx",index*step);
+          marker.setAttribute("cy",height(bins[index]));
           cursor.setAttribute("x1",index*step);
           cursor.setAttribute("x2",index*step);
           cursor.setAttribute("visibility","visible");
           chart.querySelector("output").textContent = label(index)+" · "+number(bins[index])+" Token";
         };
         chart.onpointerleave = () => {
+          hoveredIndex = undefined;
+          marker.setAttribute("cx",peakIndex*step);
+          marker.setAttribute("cy",height(peak));
           cursor.setAttribute("visibility","hidden");
           chart.querySelector("output").textContent=peakLabel;
         };
@@ -769,6 +797,7 @@ export function monitorPanel(host, standalone = false, refresh, getContext, pref
       scan.textContent = data.failures ? "有 " + data.failures + " 项读取异常，统计可能不完整" : "";
     }
     if (tab === 3 && !["diagnostics","account","sessions","other"].includes(settingsTab)) return;
+    if (tab === 1 && data.version != null && renderedStats === statsKey()) return;
     if (article.querySelector(".trend:hover") || (tab === 1 && range.includes(""))) return;
     const searchInput = article.querySelector("input[type=search]");
     if (searchInput && searchInput.value !== (tab === 3 ? sessionSearch : search)) return;

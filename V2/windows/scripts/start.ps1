@@ -35,7 +35,7 @@ $attemptStartedAt = [DateTime]::UtcNow
 $exitCode = $LASTEXITCODE
 
 if ($exitCode -ne 0) {
-    $errorFile = [IO.Path]::GetFullPath((Join-Path $installRoot 'logs\last-error.txt'))
+    $errorFile = Join-Path $env:LOCALAPPDATA 'CodexUsageToolbarV2\logs\last-error.txt'
     $hasCurrentError = (Test-Path -LiteralPath $errorFile -PathType Leaf) -and ((Get-Item -LiteralPath $errorFile).LastWriteTimeUtc -ge $attemptStartedAt)
     $message = if ($hasCurrentError) {
         Get-Content -LiteralPath $errorFile -Raw

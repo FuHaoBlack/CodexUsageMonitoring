@@ -166,6 +166,7 @@ export function createMetrics(directory = path.join(process.env.CODEX_HOME || pa
   const sessions = new Map();
   const dirty = new Set();
   let watcher;
+  let activeFile;
   let failures = 0;
   async function read(file) {
     const handle = await open(file, "r");
@@ -186,6 +187,7 @@ export function createMetrics(directory = path.join(process.env.CODEX_HOME || pa
         }
         sessions.set(file, state);
       }
+      if (size === state.offset) return;
       const buffer = Buffer.alloc(size - state.offset);
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, state.offset);
       const end = buffer.lastIndexOf(10, bytesRead - 1);
@@ -203,7 +205,39 @@ export function createMetrics(directory = path.join(process.env.CODEX_HOME || pa
       await handle.close();
     }
   }
-  async function refresh({ includeTitles = false } = {}) {
+  function findActiveFile(id) {
+    let database;
+    try {
+      database = new DatabaseSync(path.join(path.dirname(directory), "state_5.sqlite"), { readOnly: true });
+      const row = database.prepare("SELECT rollout_path FROM threads WHERE id = ? AND archived = 0").get(id);
+      if (!row?.rollout_path) return;
+      const relative = path.relative(path.toNamespacedPath(directory), path.toNamespacedPath(row.rollout_path));
+      if (!relative.startsWith("..") && !path.isAbsolute(relative) && relative.endsWith("-" + id + ".jsonl")) {
+        return row.rollout_path;
+      }
+    } catch {
+      // Clients without the thread index use the recent rollout scan below.
+    } finally {
+      database?.close();
+    }
+  }
+  async function refresh({ includeTitles = false, sampleOnly = false, activeId } = {}) {
+    if (sampleOnly && !activeId) return { failures, sessions: [] };
+    if (sampleOnly && !watcher) {
+      if (sessions.get(activeFile)?.id !== activeId) {
+        sessions.clear();
+        activeFile = findActiveFile(activeId);
+      }
+      if (activeFile) {
+        try {
+          await read(activeFile);
+          return sampleReport(activeId);
+        } catch {
+          sessions.delete(activeFile);
+          failures++;
+        }
+      }
+    }
     if (!watcher) {
       watcher = watch(directory, { recursive: true, persistent: false }, (_, name) => {
         if (name?.endsWith(".jsonl")) dirty.add(path.join(directory, name));
@@ -221,8 +255,10 @@ export function createMetrics(directory = path.join(process.env.CODEX_HOME || pa
     for (const file of pending) {
       try { await read(file); } catch { sessions.delete(file); failures++; }
     }
+    if (sampleOnly && !pending.length) return sampleReport(activeId);
     const sorted = [...sessions.entries()].sort((left, right) => right[1].modified - left[1].modified);
     for (const [file] of sorted.slice(32)) sessions.delete(file);
+    if (sampleOnly) return sampleReport(activeId);
     const recent = sorted.slice(0, 32);
     const threadIds = recent.map(([, state]) => state.id);
     const home = path.dirname(directory);
@@ -243,5 +279,11 @@ export function createMetrics(directory = path.join(process.env.CODEX_HOME || pa
       })
     };
   }
-  return { refresh, close: () => watcher?.close() };
+  function sampleReport(activeId) {
+    for (const state of sessions.values()) {
+      if (state.id === activeId) return { failures, sessions: [{ id: activeId, sample: state.sample }] };
+    }
+    return { failures, sessions: [] };
+  }
+  return { refresh, close: () => { watcher?.close(); sessions.clear(); dirty.clear(); } };
 }

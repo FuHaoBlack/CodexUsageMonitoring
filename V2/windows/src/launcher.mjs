@@ -137,7 +137,7 @@ export async function runLauncher(options = {}, deps = {}) {
       const { id, opened, version, archive, compressed, contextId } = result.value;
       const payload = { id };
       if (!history) {
-        const recent = await metrics.refresh({ includeTitles: opened });
+        const recent = await metrics.refresh({ includeTitles: opened, sampleOnly: !opened, activeId: id });
         if (finished || target !== session) return;
         payload.sample = recent.sessions.find(entry => entry.id === id)?.sample;
         if (opened) {
@@ -159,6 +159,7 @@ export async function runLauncher(options = {}, deps = {}) {
         }
       }
       if (target !== session || finished) return;
+      if (!opened && result.value.speed === (payload.sample ? String(Math.round(payload.sample.speed)) : "—")) return;
       const response = await target.send("Runtime.evaluate", {
         expression: "globalThis.__codexUsageToolbarV2?.metrics?.(" + JSON.stringify(payload) + ")"
       });
@@ -210,6 +211,7 @@ export async function runLauncher(options = {}, deps = {}) {
     if (finishPromise) return finishPromise;
     finishPromise = (async () => {
       finished = true;
+      child?.unref?.();
       clearInterval(timer);
       if (history) history.close();
       else metrics?.close();
@@ -462,6 +464,7 @@ export async function runLauncher(options = {}, deps = {}) {
     ]);
     if (Object.hasOwn(startupResult, "exitCode")) return startupResult.exitCode;
     if (!startupResult.connected) return childExited ? completion : fatal(4, FATAL_MESSAGES.cdpConnectionFailed);
+    options.onReady?.();
     return completion;
   } catch {
     return finish(5);
@@ -472,7 +475,8 @@ async function runCli() {
   const toolbar = await readFile(new URL("./inject.js", import.meta.url), "utf8");
   const injectSource = "((monitorPanel) => {" + toolbar + "})(" + monitorPanel + ");";
   const logDir = path.join(process.env.LOCALAPPDATA || process.cwd(), "CodexUsageToolbarV2", "logs");
-  return runLauncher({ injectSource, logDir, metrics: createMetrics() }, {
+  const onReady = process.argv.includes("--notify-ready") ? () => process.stdout.write("READY\n") : undefined;
+  return runLauncher({ injectSource, logDir, metrics: createMetrics(), onReady }, {
     nodeMajor: nodeMajorOf(process.versions.node),
     createLogger,
     discoverCodexInstallation,
